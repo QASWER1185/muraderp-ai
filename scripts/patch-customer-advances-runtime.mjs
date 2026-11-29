@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 const path = "/app/backend/dist/routes/customer.routes.js";
 const source = readFileSync(path, "utf8");
-const expectedDigest = "4cf665801750b4cc3746cfa9f43c7c6cc56afbd535e8a4e4d200a26b949d57";
+const expectedDigest = "4cf665801750b4cc3746cfa9f43c7c6cc56afbd535e8a4e4e4d200a26b949d57";
 if (createHash("sha256").update(source).digest("hex") !== expectedDigest) {
   throw new Error("The production customer router differs from the verified base");
 }
