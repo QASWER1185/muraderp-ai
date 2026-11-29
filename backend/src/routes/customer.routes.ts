@@ -11,6 +11,7 @@ import {
   type ErpService,
   type Patch,
 } from "../services/erp.service.js";
+import { readCustomerAdvance } from "../repositories/customer-payment-browser.repository.js";
 import { requireAuthoritativeTransactionIdentity } from "./authoritative-transaction-context.js";
 
 const idSchema = z.coerce.number().int().positive();
@@ -40,6 +41,7 @@ export interface CustomerRouterOptions {
   service?: CustomerService | undefined;
   tenantAuthorizer?: CustomerAuthorizer | undefined;
   authenticate?: RequestHandler | undefined;
+  readAdvance?: typeof readCustomerAdvance;
 }
 
 interface CustomerIdentity {
@@ -103,7 +105,12 @@ export function createCustomerRouter(options: CustomerRouterOptions = {}): Route
     const identity = await authorize(request, "customers.read");
     const customer = await service.getCustomer(idSchema.parse(request.params.id), identity.organizationId);
     if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer was not found");
-    response.status(200).json({ data: customer });
+    const advance = options.readAdvance ?? (options.authenticate ? undefined : readCustomerAdvance);
+    const summary = advance && await advance(identity.organizationId, identity.branchId, customer.id);
+    response.setHeader("Cache-Control", "no-store");
+    response.status(200).json({ data: summary ? {
+      ...customer, advance_balance: summary.balances[0]?.advance_balance ?? 0, advance_history: summary.history,
+    } : customer });
   });
 
   router.post("/", async (request, response) => {

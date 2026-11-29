@@ -40,7 +40,7 @@ export interface CustomerPaymentService {
 function databaseError(error: { code?: string; message?: string }, operation: string): ApiError {
   switch (error.code) {
     case "P0001": return new ApiError(409, "IDEMPOTENCY_KEY_REUSED", "The Idempotency-Key was already used for a different payment request");
-    case "P0002": return new ApiError(409, "OVERPAYMENT", "Payment allocation exceeds invoice outstanding balance");
+    case "P0002": return new ApiError(409, "OVERPAYMENT", error.message ?? "Payment allocation exceeds invoice outstanding balance");
     case "P0003": return new ApiError(409, "IDEMPOTENCY_REQUEST_IN_PROGRESS", "The Idempotency-Key is currently being processed; retry shortly");
     case "23503": return new ApiError(409, "REFERENCE_CONFLICT", "A related customer or invoice was not found");
     case "23505": return new ApiError(409, "DUPLICATE_RECORD", "A payment allocation already exists");
@@ -52,6 +52,18 @@ function databaseError(error: { code?: string; message?: string }, operation: st
 
 export class SupabaseCustomerPaymentService implements CustomerPaymentService {
   constructor(private readonly clientFactory: () => SupabaseClient<Database> = getSupabaseAdminClient) {}
+
+  async applyAdvance(input: { invoiceId: number; amount: number; key: string }, identity: {
+    organizationId: string; branchId: string; actorUserId: string; servicePrincipalId: string;
+  }): Promise<Json> {
+    const { data, error } = await this.clientFactory().rpc("apply_customer_advance", {
+      p_organization_id: identity.organizationId, p_branch_id: identity.branchId, p_actor_user_id: identity.actorUserId,
+      p_service_principal: identity.servicePrincipalId, p_invoice_id: input.invoiceId,
+      p_amount: input.amount, p_request_key: input.key,
+    });
+    if (error) throw databaseError(error, "Customer advance application");
+    return data;
+  }
 
   async recordPayment(input: CustomerPaymentInput, idempotency: CustomerPaymentIdempotencyContext): Promise<CustomerPaymentResult> {
     const allocations: Json = input.allocations.map((allocation) => ({

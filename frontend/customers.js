@@ -1,4 +1,4 @@
-import { createCustomer, getCustomerCenter, listCustomers, updateCustomer } from "./customer-api.js";
+import { createCustomer, getCustomer, getCustomerCenter, listCustomers, updateCustomer } from "./customer-api.js";
 import { getWorkspaceContext } from "./workspace-context.js";
 
 function escapeHtml(value) {
@@ -174,6 +174,13 @@ function detailMarkup(center, state, activeTab) {
       <article class="customer-center-kpi"><span>Total Estimates</span><strong>${count(center.estimates_count)} active / ${count((center.estimates ?? []).length)} total</strong><small>Quote history · PKR ${money(center.estimates_total_amount)}</small></article>
       <article class="customer-center-kpi"><span>Total Invoices</span><strong>PKR ${money(center.invoices_total_amount)}</strong><small>Posted invoices only</small></article>
       <article class="customer-center-kpi"><span>Total Payments</span><strong>PKR ${money(center.payments_total_amount)}</strong><small>Payments received</small></article></div>
+    <section class="surface" aria-label="Customer advance"><h3>Advance received: Rs ${money(center.advance_balance)}</h3>
+      ${transactionTable(center.advance_history ?? [], [
+        { label: "Date", key: "event_date" },
+        { label: "Type", render: (row) => row.invoice_id == null ? "Advance" : `Advance applied to invoice #${row.invoice_id}` },
+        { label: "Amount", render: (row) => `Rs ${money(row.amount)}` },
+        { label: "Running advance balance", render: (row) => `Rs ${money(row.advance_balance)}` },
+      ])}</section>
     <section class="customer-ledger" aria-label="Customer transaction ledger">${centerTransactionsMarkup(center, activeTab)}</section>`;
 }
 
@@ -276,7 +283,9 @@ export function mountCustomers(container, options = {}) {
     renderPanelClass();
     renderDetail();
     try {
-      const response = await getCustomerCenter(context, id);
+      const [response, advance] = await Promise.all([getCustomerCenter(context, id), getCustomer(context, id)]);
+      response.data.advance_balance = advance.data.advance_balance;
+      response.data.advance_history = advance.data.advance_history;
       if (sequence !== centerSequence) return;
       center = response.data;
       centerState = "ready";

@@ -16,7 +16,7 @@ const idSchema = z.coerce.number().int().positive();
 const OPERATION = "customer-payment.create" as const;
 const paymentMethodSchema = z.enum(["CASH", "BANK_TRANSFER", "CARD", "CHEQUE", "OTHER"]);
 const allocationSchema = z.strictObject({ invoice_id: idSchema, amount: z.number().finite().positive() });
-export const paymentSchema = z.strictObject({
+const paymentFields = z.strictObject({
   customer_id: idSchema,
   payment_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   amount: z.number().finite().positive(),
@@ -25,7 +25,18 @@ export const paymentSchema = z.strictObject({
   reference_number: z.string().trim().min(1).max(120).optional(),
   notes: z.string().trim().min(1).max(2_000).optional(),
   allocations: z.array(allocationSchema).min(1).max(100),
+});
+export const browserPaymentSchema = paymentFields.extend({
+  allocations: z.array(allocationSchema).max(100),
 }).superRefine((value, context) => {
+  const total = value.allocations.reduce((sum, allocation) => sum + allocation.amount, 0);
+  const cents = (amount: number) => Math.abs(amount * 100 - Math.round(amount * 100)) < 0.000001;
+  if (total > value.amount + 0.000001 || (total < value.amount - 0.000001 &&
+    (value.currency_code.toUpperCase() !== "PKR" || !cents(value.amount) || value.allocations.some((item) => !cents(item.amount))))) {
+    context.addIssue({ code: "custom", path: ["allocations"], message: "Allocations cannot exceed the payment amount. Advance receipts must be in PKR with at most two decimal places." });
+  }
+});
+export const paymentSchema = paymentFields.superRefine((value, context) => {
   const allocationTotal = value.allocations.reduce((sum, allocation) => sum + allocation.amount, 0);
   if (Math.abs(allocationTotal - value.amount) > 0.000001) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["allocations"], message: "Payment amount must equal the total invoice allocations" });
