@@ -45,6 +45,10 @@ export async function listCustomers(context, page = {}) {
   return customerRequest(`/api/v1/customers?${query}`, context);
 }
 
+export function getCustomer(context, id) {
+  return customerRequest(`/api/v1/customers/${encodeURIComponent(id)}`, context);
+}
+
 export async function getCustomerCenter(context, id, range = {}) {
   const query = new URLSearchParams();
   if (range.from) query.set("from", String(range.from));

@@ -3,7 +3,21 @@ import { getSupabaseServiceRoleClient } from "../config/supabase.js";
 import { ApiError } from "../errors/api-error.js";
 import type { Database } from "../types/database.types.js";
 
-type UntypedClient = { from(table: string): any };
+type UntypedClient = { from(table: string): any; rpc(name: string, args: Record<string, unknown>): Promise<{ data: unknown; error: unknown }> };
+
+export interface CustomerAdvanceSummary {
+  balances: Array<{ customer_id: number; customer_name: string; advance_balance: number }>;
+  history: Array<{ event_date: string; payment_id: number; invoice_id: number | null; amount: number; advance_balance: number }>;
+}
+
+export async function readCustomerAdvance(organizationId: string, branchId: string, customerId?: number): Promise<CustomerAdvanceSummary> {
+  const client = getSupabaseServiceRoleClient() as unknown as UntypedClient;
+  const { data, error } = await client.rpc("customer_advance_summary", {
+    p_organization_id: organizationId, p_branch_id: branchId, p_customer_id: customerId ?? null,
+  });
+  if (error || !data) throw readError("Customer advances could not be loaded");
+  return data as CustomerAdvanceSummary;
+}
 
 export interface ReceivableSummary {
   invoice_id: number;
@@ -38,7 +52,7 @@ export interface PaymentAllocationSummary {
 }
 
 export interface CustomerPaymentBrowserRepository {
-  listReceivables(organizationId: string, branchId: string, limit: number, cursor?: number, filter?: { customerId: number; invoiceIds?: number[] }): Promise<{ data: ReceivableSummary[]; next_cursor: number | null }>;
+  listReceivables(organizationId: string, branchId: string, limit: number, cursor?: number, filter?: { customerId?: number; invoiceIds?: number[] }): Promise<{ data: ReceivableSummary[]; next_cursor: number | null }>;
   allocationInvoices(organizationId: string, branchId: string, invoiceIds: number[]): Promise<Array<{ id: number; customer_id: number; currency_code: string }>>;
   listPayments(organizationId: string, branchId: string, limit: number, cursor?: number): Promise<{ data: PaymentSummary[]; next_cursor: number | null }>;
   getPayment(organizationId: string, branchId: string, id: number): Promise<{ payment: PaymentSummary; allocations: PaymentAllocationSummary[] } | null>;
@@ -56,14 +70,14 @@ export class SupabaseCustomerPaymentBrowserRepository implements CustomerPayment
     return this.clientFactory() as unknown as UntypedClient;
   }
 
-  async listReceivables(organizationId: string, branchId: string, limit: number, cursor?: number, filter?: { customerId: number; invoiceIds?: number[] }) {
+  async listReceivables(organizationId: string, branchId: string, limit: number, cursor?: number, filter?: { customerId?: number; invoiceIds?: number[] }) {
     let query = this.client.from("invoices")
       .select("id, invoice_number, customer_id, status, currency_code, grand_total, pass_through_rent")
       .eq("organization_id", organizationId).eq("branch_id", branchId)
       .in("status", ["POSTED", "PARTIALLY_PAID", "PAID"])
       .order("id", { ascending: false }).limit(limit + 1);
     if (cursor !== undefined) query = query.lt("id", cursor);
-    if (filter) query = query.eq("customer_id", filter.customerId);
+    if (filter?.customerId !== undefined) query = query.eq("customer_id", filter.customerId);
     if (filter?.invoiceIds) query = query.in("id", filter.invoiceIds);
     const { data, error } = await query;
     if (error) throw readError("Receivables could not be loaded");
@@ -104,6 +118,7 @@ export class SupabaseCustomerPaymentBrowserRepository implements CustomerPayment
   }
 
   async allocationInvoices(organizationId: string, branchId: string, invoiceIds: number[]) {
+    if (!invoiceIds.length) return [];
     const { data, error } = await this.client.from("invoices").select("id, customer_id, currency_code")
       .eq("organization_id", organizationId).eq("branch_id", branchId).in("id", invoiceIds);
     if (error) throw readError("Invoice allocation could not be checked");

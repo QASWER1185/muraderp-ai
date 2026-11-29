@@ -7,13 +7,14 @@ import { env } from "../config/env.js";
 import { ApiError } from "../errors/api-error.js";
 import { createCopilotAuth } from "../middleware/copilot-auth.js";
 import {
+  readCustomerAdvance,
   SupabaseCustomerPaymentBrowserRepository,
   type CustomerPaymentBrowserRepository,
 } from "../repositories/customer-payment-browser.repository.js";
 import { normalizeServicePrincipalId } from "../security/service-principal.js";
 import { SupabaseCustomerPaymentService, type CustomerPaymentInput, type CustomerPaymentService } from "../services/customer-payment.service.js";
 import { authoritativeRequestFingerprint, requireAuthoritativeTransactionIdentity } from "./authoritative-transaction-context.js";
-import { normalizedPaymentForFingerprint, paymentSchema } from "./customer-payment.routes.js";
+import { normalizedPaymentForFingerprint, browserPaymentSchema } from "./customer-payment.routes.js";
 
 const id = z.coerce.number().int().positive();
 const page = z.object({ cursor: id.optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -21,6 +22,7 @@ const operation = "customer-payment.create" as const;
 
 export interface CustomerPaymentBrowserOptions {
   repository?: CustomerPaymentBrowserRepository | undefined;
+  readAdvance?: typeof readCustomerAdvance | undefined;
   service?: CustomerPaymentService | undefined;
   tenantAuthorizer?: Pick<TenantAccessService, "assertAuthorized"> | undefined;
   authenticate?: RequestHandler | undefined;
@@ -73,7 +75,21 @@ export function createCustomerPaymentBrowserRouter(options: CustomerPaymentBrows
     const identity = await authorize(request, "payments.create");
     const query = page.parse(request.query);
     response.setHeader("Cache-Control", "no-store");
-    response.json(await repository.listReceivables(identity.organizationId, identity.branchId, query.limit, query.cursor));
+    const invoiceId = id.optional().parse(request.query.invoice_id);
+    const customerId = id.optional().parse(request.query.customer_id);
+    const filter = customerId === undefined && invoiceId === undefined ? undefined : {
+      ...(customerId === undefined ? {} : { customerId }), ...(invoiceId === undefined ? {} : { invoiceIds: [invoiceId] }),
+    };
+    const receivables = await repository.listReceivables(identity.organizationId, identity.branchId, query.limit, query.cursor, filter);
+    const readAdvance = options.readAdvance ?? (options.repository ? undefined : readCustomerAdvance);
+    if (!readAdvance) { response.json(receivables); return; }
+    const advances = await readAdvance(identity.organizationId, identity.branchId, customerId);
+    const balances = new Map(advances.balances.map((entry) => [entry.customer_id, entry.advance_balance]));
+    response.json({
+      ...receivables,
+      data: receivables.data.map((row) => ({ ...row, advance_balance: row.currency_code === "PKR" ? (balances.get(row.customer_id) ?? 0) : 0 })),
+      advances: advances.balances,
+    });
   });
 
   router.get("/", async (request, response) => {
@@ -91,13 +107,30 @@ export function createCustomerPaymentBrowserRouter(options: CustomerPaymentBrows
     response.json({ data: found });
   });
 
+  router.post("/apply-advance", async (request, response) => {
+    const identity = await authorize(request, "payments.create");
+    const key = request.header("Idempotency-Key")?.trim();
+    if (!key || key.length > 255) throw new ApiError(400, "IDEMPOTENCY_KEY_REQUIRED", "A valid Idempotency-Key is required");
+    const input = z.strictObject({ invoice_id: id, amount: z.number().finite().positive() }).parse(request.body);
+    const principal = normalizeServicePrincipalId(options.servicePrincipalId ?? env.INTERNAL_API_PRINCIPAL_ID);
+    if (!principal) throw new ApiError(503, "ERP_NOT_CONFIGURED", "Customer payment service principal is not configured");
+    const result = await new SupabaseCustomerPaymentService().applyAdvance(
+      { invoiceId: input.invoice_id, amount: input.amount, key },
+      { ...identity, actorUserId: identity.userId, servicePrincipalId: principal },
+    );
+    response.setHeader("Cache-Control", "no-store");
+    response.json({ data: result });
+  });
+
   router.post("/", async (request, response) => {
     const identity = await authorize(request, "payments.create");
     const key = request.header("Idempotency-Key")?.trim();
     if (!key || key.length > 255) throw new ApiError(400, "IDEMPOTENCY_KEY_REQUIRED", "A valid Idempotency-Key is required");
-    const input = normalizedPaymentForFingerprint(paymentSchema.parse(request.body) as CustomerPaymentInput);
+    const input = normalizedPaymentForFingerprint(browserPaymentSchema.parse(request.body) as CustomerPaymentInput);
     const invoiceIds = [...new Set(input.allocations.map((allocation) => allocation.invoice_id))];
-    const invoices = await repository.allocationInvoices(identity.organizationId, identity.branchId, invoiceIds);
+    const invoices = invoiceIds.length
+      ? await repository.allocationInvoices(identity.organizationId, identity.branchId, invoiceIds)
+      : [];
     if (invoices.length !== invoiceIds.length || invoices.some((invoice) => invoice.customer_id !== input.customer_id)) {
       throw new ApiError(403, "ALLOCATION_DENIED", "An invoice is outside this customer or workspace");
     }

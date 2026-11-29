@@ -20,9 +20,11 @@ async function paymentRequest(path, context, options = {}) {
   return body;
 }
 
-export function listReceivables(context, { cursor, limit = 100 } = {}) {
+export function listReceivables(context, { cursor, limit = 100, customerId, invoiceId } = {}) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor != null) query.set("cursor", String(cursor));
+  if (customerId != null) query.set("customer_id", String(customerId));
+  if (invoiceId != null) query.set("invoice_id", String(invoiceId));
   return paymentRequest(`/api/v1/browser/customer-payments/receivables?${query}`, context);
 }
 
@@ -38,6 +40,12 @@ export function getCustomerPayment(context, id) {
 
 export function createCustomerPayment(context, input, idempotencyKey) {
   return paymentRequest("/api/v1/browser/customer-payments", context, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
+  });
+}
+
+export function applyCustomerAdvance(context, input, idempotencyKey) {
+  return paymentRequest("/api/v1/browser/customer-payments/apply-advance", context, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
   });
 }

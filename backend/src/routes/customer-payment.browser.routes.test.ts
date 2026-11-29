@@ -46,7 +46,7 @@ describe("Customer Payment browser gateway", () => {
     const payments = await request(app).get("/api/v1/browser/customer-payments?limit=25").set(headers);
     const detail = await request(app).get("/api/v1/browser/customer-payments/4").set(headers);
     expect([receivables.status, payments.status, detail.status]).toEqual([200, 200, 200]);
-    expect(repo.listReceivables).toHaveBeenCalledWith(organizationId, branchId, 25, undefined);
+    expect(repo.listReceivables).toHaveBeenCalledWith(organizationId, branchId, 25, undefined, undefined);
     expect(repo.listPayments).toHaveBeenCalledWith(organizationId, branchId, 25, undefined);
     expect(repo.getPayment).toHaveBeenCalledWith(organizationId, branchId, 4);
     expect(assertAuthorized).toHaveBeenCalledWith({ userId, organizationId }, "payments.create", { kind: "branch", branchId });
@@ -79,13 +79,24 @@ describe("Customer Payment browser gateway", () => {
     const post = () => request(app).post("/api/v1/browser/customer-payments").set(headers).set("Idempotency-Key", "key");
     const crossSite = await post().set("Origin", "https://elsewhere.example").set("X-Forwarded-Host", "elsewhere.example").set("Sec-Fetch-Site", "cross-site").send(payment);
     const noKey = await request(app).post("/api/v1/browser/customer-payments").set(headers).send(payment);
-    const invalidTotal = await post().send({ ...payment, amount: 951 });
+    const invalidTotal = await post().send({ ...payment, amount: 949 });
     repo.allocationInvoices.mockResolvedValueOnce([{ id: 14, customer_id: 20, currency_code: "PKR" }]);
     const wrongCustomer = await post().send(payment);
     repo.allocationInvoices.mockResolvedValueOnce([{ id: 14, customer_id: 19, currency_code: "USD" }]);
     const wrongCurrency = await post().send(payment);
     expect([crossSite.status, noKey.status, invalidTotal.status, wrongCustomer.status, wrongCurrency.status]).toEqual([403, 400, 400, 403, 400]);
     expect(recordPayment).not.toHaveBeenCalled();
+  });
+
+  it("accepts an advance without invoice lookup and a partially allocated receipt", async () => {
+    const repo = repository();
+    const recordPayment = vi.fn().mockResolvedValue({ payment: { id: 4 }, allocations: [] });
+    const app = appFor({ repository: repo, service: { recordPayment }, tenantAuthorizer: { assertAuthorized: vi.fn() } });
+    const post = (key: string) => request(app).post("/api/v1/browser/customer-payments").set(headers).set("Idempotency-Key", key);
+    expect((await post("advance").send({ ...payment, amount: 133280.20, allocations: [] })).status).toBe(201);
+    expect(repo.allocationInvoices).not.toHaveBeenCalled();
+    expect((await post("partial").send({ ...payment, amount: 1000 })).status).toBe(201);
+    expect(recordPayment).toHaveBeenCalledTimes(2);
   });
 
   it("requires tenant permission and an authenticated browser session", async () => {
