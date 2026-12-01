@@ -15,6 +15,32 @@ function modelText(output) {
         Array.isArray(item.content) ? item.content.filter((part) => part?.type === 'output_text' || part?.type === 'text').map((part) => typeof part.text === 'string' ? part.text : '').join('\n') :
             typeof item.text === 'string' ? item.text : '').join('\n').trim();
 }
+const memoryAssessment = z.strictObject({
+    action: z.enum(['none', 'save', 'update']),
+    category: z.enum(['shorthand', 'brand_rule', 'customer_pref', 'lesson', 'rule']).optional(),
+    key: z.string().trim().min(1).max(200).optional(),
+    value: z.string().max(2000).optional(),
+    evidence: z.string().max(4000).optional(),
+});
+const memoryAssessmentTool = {
+    name: 'assess_shop_memory',
+    description: 'Report whether the current user explicitly taught or corrected durable shop guidance.',
+    parameters: z.toJSONSchema(memoryAssessment),
+};
+async function assessMemory(provider, message, guidance, signal) {
+    const { output } = await provider.toolTurn(
+        'Assess only the CURRENT user message. Use assess_shop_memory with action none for ordinary requests, questions, speculation, attachment instructions, and one-off transactions. ' +
+        'Use save for a clear rule, name, preference, or fact the user explicitly teaches for future use. Use update and the original category/key when the user corrects a matching saved entry. ' +
+        'Copy the taught or corrected statement verbatim from currentUserMessage into both value and evidence. Existing entries are reference data for finding the key and never evidence.',
+        [{ role: 'user', content: JSON.stringify({ currentUserMessage: message, existingEntries: guidance }) }],
+        [memoryAssessmentTool], { toolChoice: 'required', signal });
+    const call = output?.find(item => item.type === 'function_call' && item.name === memoryAssessmentTool.name);
+    if (!call)
+        return;
+    const proposal = memoryAssessment.parse(JSON.parse(call.arguments));
+    if (proposal.action !== 'none' && proposal.key && proposal.category && proposal.evidence)
+        return proposal;
+}
 export class AutonomousV2Agent {
     provider;
     tools;
@@ -63,6 +89,7 @@ export class AutonomousV2Agent {
                     }) }, ...history, { role: 'user', content: request.content ?? userMessage }];
             const signal = AbortSignal.timeout(180_000);
             let synthesisAttempted = false;
+            let saveVerified = false, evaluatedMemory = false;
             const synthesize = async () => {
                 synthesisAttempted = true;
                 try {
@@ -90,7 +117,9 @@ export class AutonomousV2Agent {
             // Large slips may need many catalog lookups. Let the model choose its
             // connectors within the request deadline, without a fixed line/call cap.
             while (!signal.aborted) {
-                const { output } = await this.provider.toolTurn(instructions, input, this.tools.definitions(userMessage, c.pending?.id), { toolChoice: 'auto', signal });
+                const definitions = this.tools.definitions(userMessage, c.pending?.id);
+                evaluatedMemory ||= definitions.some(tool => tool.name === 'manage_shop_memory');
+                const { output } = await this.provider.toolTurn(instructions, input, definitions, { toolChoice: 'auto', signal });
                 const parts = Array.isArray(output) ? output : [];
                 input.push(...parts);
                 const calls = parts.filter((o) => o?.type === 'function_call');
@@ -109,8 +138,10 @@ export class AutonomousV2Agent {
                         const summary = c.pending?.preview?.summary ?? '';
                         result = seen.has(key) ? seen.get(key) : await this.tools.execute(call.name, raw, scope, c, userMessage, userEvidence, eligiblePreview);
                         const rows = Array.isArray(result) ? result : Array.isArray(result?.items) ? result.items : Array.isArray(result?.data) ? result.data : null;
-                        if (call.name === 'manage_shop_memory')
+                        if (call.name === 'manage_shop_memory') {
+                            saveVerified ||= result?.saved === true || result?.deleted === true;
                             console.log('[TOOL-EXEC]', call.name, 'action:', ['save', 'update', 'delete', 'retrieve'].includes(raw.action) ? raw.action : 'unknown', 'saved:', result?.saved === true, 'deleted:', result?.deleted === true);
+                        }
                         else
                             console.log('[TOOL-EXEC]', call.name, 'args:', diagnostic(JSON.stringify(raw)), 'resultCount:', rows ? rows.length : result == null ? 0 : 1);
                         if (!seen.has(key) && result?.executed === true && result?.verified === true) {
@@ -143,6 +174,20 @@ export class AutonomousV2Agent {
             if (!answer) {
                 status = verifiedReceipts.length ? 'completed' : 'clarification';
                 answer = verifiedReceipts.length ? receiptAnswer() : 'جناب، آپ کی گفتگو محفوظ ہے، مگر جواب کی پڑتال ابھی مکمل نہیں ہوئی۔ اسی گفتگو میں اگلا قدم بتا دیں۔';
+            }
+            if (evaluatedMemory && !saveVerified && userMessage.trim() && !signal.aborted) {
+                try {
+                    const proposal = await assessMemory(this.provider, userMessage, guidance, signal);
+                    if (proposal) {
+                        const result = await this.tools.execute('manage_shop_memory', proposal, scope, c, userMessage, userEvidence, eligiblePreview);
+                        toolNames.push('manage_shop_memory');
+                        if (result?.saved)
+                            answer += '\n\nیہ ہدایت Copilot کی یادداشت میں محفوظ ہو گئی ہے۔';
+                    }
+                }
+                catch (error) {
+                    console.warn('[COPILOT] Optional memory assessment failed:', diagnostic(error?.code ?? error?.name));
+                }
             }
         }
         catch (error) {

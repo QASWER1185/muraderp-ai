@@ -69,6 +69,33 @@ test('a durable correction saves current user wording and never saves the model 
   assert.equal(writes.length, 1);
 });
 
+test('a focused assessment saves explicit teaching when the dialogue omits the memory tool', async () => {
+  const userMessage = 'For future delivery notes, write the street name in English.';
+  const writes = [];
+  const store = {
+    async open() { return { id: 'memory-fallback-test', messages: [], state: {} }; },
+    async claim() { return 'lease'; }, async memories() { return []; }, async save() {},
+  };
+  const tools = {
+    async authorize() {},
+    definitions: () => [{ name: 'manage_shop_memory' }, { name: 'erp_navigation' }],
+    async execute(name, proposal, _scope, _c, currentUserText) {
+      writes.push({ name, proposal, currentUserText });
+      return { saved: true };
+    },
+  };
+  const provider = { async toolTurn(_instructions, _input, definitions) {
+    if (definitions.some(tool => tool.name === 'erp_navigation')) return { output: message('I understand.') };
+    assert.equal(definitions[0].name, 'assess_shop_memory');
+    const proposal = { action: 'save', category: 'rule', key: 'delivery-street', value: userMessage, evidence: userMessage };
+    return { output: [{ type: 'function_call', name: 'assess_shop_memory', arguments: JSON.stringify(proposal) }] };
+  } };
+  const result = await new AutonomousV2Agent(provider, tools, store).run({ message: userMessage }, scope);
+  assert.deepEqual(result.toolNames, ['manage_shop_memory']);
+  assert.equal(writes[0].currentUserText, userMessage);
+  assert.match(result.answer, /محفوظ/);
+});
+
 test('tool continuation and final synthesis retain MUSE and accounting safeguards', async () => {
   const { agent, prompts } = harness([
     [{ type: 'function_call', name: 'lookup', arguments: '{}', call_id: 'lookup-1' }],
