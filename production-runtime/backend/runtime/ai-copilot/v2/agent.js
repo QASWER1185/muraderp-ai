@@ -108,7 +108,7 @@ export class AutonomousV2Agent {
                         const summary = c.pending?.preview?.summary ?? '';
                         result = seen.has(key) ? seen.get(key) : await this.tools.execute(call.name, raw, scope, c, userMessage, userEvidence, eligiblePreview);
                         const rows = Array.isArray(result) ? result : Array.isArray(result?.items) ? result.items : Array.isArray(result?.data) ? result.data : null;
-                        console.log('[TOOL-EXEC]', call.name, 'args:', diagnostic(JSON.stringify(raw)), 'resultCount:', rows ? rows.length : result == null ? 0 : 1);
+                        console.log('[TOOL-EXEC]', call.name, 'args:', call.name === 'manage_shop_memory' ? '[REDACTED]' : diagnostic(JSON.stringify(raw)), 'resultCount:', rows ? rows.length : result == null ? 0 : 1);
                         if (!seen.has(key) && result?.executed === true && result?.verified === true) {
                             const receiptSummary = result.estimate_number ? `Saved ${result.estimate_number}: ${result.item_count} items, PKR ${result.grand_total}${result.partial ? ' (partial; pending rates remain)' : ''}` : summary;
                             verifiedReceipts.push({ summary: receiptSummary, result });
@@ -117,8 +117,10 @@ export class AutonomousV2Agent {
                         seen.set(key, result);
                     }
                     catch (error) {
-                        console.error('[TOOL-ERROR]', call.name, 'args:', diagnostic(call.arguments), 'stack:', diagnostic(error instanceof Error ? error.stack ?? error.message : error));
-                        if (error instanceof ApiError && [401, 403].includes(error.status))
+                        const memoryCall = call.name === 'manage_shop_memory';
+                        console.error('[TOOL-ERROR]', call.name, 'args:', memoryCall ? '[REDACTED]' : diagnostic(call.arguments),
+                            memoryCall ? 'code:' : 'stack:', memoryCall ? error?.code ?? error?.name : diagnostic(error instanceof Error ? error.stack ?? error.message : error));
+                        if (!memoryCall && error instanceof ApiError && [401, 403].includes(error.status))
                             throw error;
                         result = error instanceof z.ZodError ? { ok: false, message: 'چند ضروری تفصیلات درست یا مکمل کر دیں۔', code: 'TOOL_VALIDATION_FAILED', fields: error.issues.map(i => ({ path: i.path.join('.'), code: i.code, message: i.message })) }
                             : { ok: false, code: error instanceof ApiError ? error.code : 'ERP_READ_FAILED', message: v2ErrorMessage(error instanceof ApiError ? error.code : 'ERP_READ_FAILED') };
