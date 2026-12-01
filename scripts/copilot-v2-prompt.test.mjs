@@ -5,6 +5,7 @@ import { V2_INSTRUCTIONS, MUSE_STANDARD_INSTRUCTIONS } from '../production-runti
 // Set before importing the agent so tests never load local environment files.
 process.env.NODE_ENV = 'test';
 const { AutonomousV2Agent } = await import('../production-runtime/backend/runtime/ai-copilot/v2/agent.js');
+const { V2ToolConnector } = await import('../production-runtime/backend/runtime/ai-copilot/v2/tools.js');
 
 function harness(outputs, memories = async () => []) {
   const prompts = [];
@@ -51,6 +52,21 @@ test('fresh conversations receive current scoped guidance and a missing store do
   assert.doesNotMatch(prompts[0], /private evidence/);
   assert.equal(prompts[1], V2_INSTRUCTIONS);
   assert.equal(prompts[2], V2_INSTRUCTIONS);
+});
+
+test('a durable correction saves current user wording and never saves the model paraphrase', async () => {
+  const writes = [];
+  const tools = new V2ToolConnector({
+    access: { async assertBranchAccess() {}, async assertPermission() {} },
+    store: { async writeMemory(...args) { writes.push(args); } },
+  });
+  const message = 'For future estimates, use the name Qaswer Hussain.';
+  const correction = { action: 'update', category: 'lesson', key: 'name', evidence: message, value: 'Use another name.' };
+  assert.equal((await tools.execute('manage_shop_memory', correction, scope, {}, message)).saved, true);
+  assert.equal(writes[0][1].value, message);
+  assert.equal(writes[0][1].source, 'user_chat');
+  assert.equal((await tools.execute('manage_shop_memory', correction, scope, {}, 'Hello')).saved, undefined);
+  assert.equal(writes.length, 1);
 });
 
 test('tool continuation and final synthesis retain MUSE and accounting safeguards', async () => {

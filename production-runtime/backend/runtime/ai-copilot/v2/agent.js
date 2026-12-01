@@ -31,6 +31,7 @@ export class AutonomousV2Agent {
         c.messages = stripHistoricalMedia(c.messages);
         const traceId = randomUUID(), toolNames = [];
         const verifiedReceipts = [];
+        const invoiceStatuses = new Map();
         const receiptAnswer = () => 'جناب، ERP نے کارروائی محفوظ ہونے کی تصدیق کر دی ہے۔\n' + verifiedReceipts.map(r => r.summary).filter(Boolean).join('\n') + '\nمزید وضاحت کا جواب مکمل نہیں آیا؛ محفوظ کارروائی دہرانے کی ضرورت نہیں۔';
         const eligiblePreview = c.pending?.id;
         let answer = '', status = 'completed';
@@ -108,11 +109,19 @@ export class AutonomousV2Agent {
                         const summary = c.pending?.preview?.summary ?? '';
                         result = seen.has(key) ? seen.get(key) : await this.tools.execute(call.name, raw, scope, c, userMessage, userEvidence, eligiblePreview);
                         const rows = Array.isArray(result) ? result : Array.isArray(result?.items) ? result.items : Array.isArray(result?.data) ? result.data : null;
-                        console.log('[TOOL-EXEC]', call.name, 'args:', call.name === 'manage_shop_memory' ? '[REDACTED]' : diagnostic(JSON.stringify(raw)), 'resultCount:', rows ? rows.length : result == null ? 0 : 1);
+                        if (call.name === 'manage_shop_memory')
+                            console.log('[TOOL-EXEC]', call.name, 'action:', ['save', 'update', 'delete', 'retrieve'].includes(raw.action) ? raw.action : 'unknown', 'saved:', result?.saved === true, 'deleted:', result?.deleted === true);
+                        else
+                            console.log('[TOOL-EXEC]', call.name, 'args:', diagnostic(JSON.stringify(raw)), 'resultCount:', rows ? rows.length : result == null ? 0 : 1);
                         if (!seen.has(key) && result?.executed === true && result?.verified === true) {
                             const receiptSummary = result.estimate_number ? `Saved ${result.estimate_number}: ${result.item_count} items, PKR ${result.grand_total}${result.partial ? ' (partial; pending rates remain)' : ''}` : summary;
                             verifiedReceipts.push({ summary: receiptSummary, result });
                             c.executions = [...(c.executions ?? []), { at: new Date().toISOString(), summary, result }];
+                        }
+                        if ((call.name === 'manage_invoice' && raw.action === 'get') || (call.name === 'read_erp' && raw.tool === 'erp_get_invoice')) {
+                            const invoice = result?.record?.invoice;
+                            if (invoice?.invoice_number && invoice.status)
+                                invoiceStatuses.set(invoice.invoice_number, invoice.status);
                         }
                         seen.set(key, result);
                     }
@@ -150,6 +159,10 @@ export class AutonomousV2Agent {
         const newPreview = Boolean(c.pending && c.pending.id !== eligiblePreview);
         const documentAction = (newPreview || verifiedReceipts.some(receipt => receipt.result.saved)) && toolNames.some(name => ['manage_estimate', 'manage_invoice', 'convert_estimate_to_invoice', 'manage_credit_memo', 'manage_vendor_bill'].includes(name));
         const responseMode = verifiedReceipts.length || newPreview ? 'action' : toolNames.length ? 'read' : 'conversation';
+        for (const [number, invoiceStatus] of invoiceStatuses) {
+            if (!answer.includes(invoiceStatus) || !answer.includes(number))
+                answer += '\n\nERP: ' + number + ' · ' + invoiceStatus;
+        }
         c.messages.push({ role: 'assistant', content: answer });
         c.state.expires = Date.now() + 30 * 60_000;
         await this.store.save(scope, c, lease);
