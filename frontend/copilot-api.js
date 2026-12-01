@@ -1,6 +1,7 @@
 import { getCopilotApiKey } from "./copilot-key.js";
 import { boundedFetch } from "./request.js";
 export const COPILOT_CHAT_PATH = "/api/v1/ai/copilot/v2/chat";
+const COPILOT_MEMORY_PATH = "/api/v1/ai/copilot/v2/memories";
 const legacyChatPaths = new Set(["/api/copilot", "/api/copilot/", "/api/copilot/chat", "/api/copilot/agent", "/api/copilot/agent/input", "/api/v1/ai/copilot", "/api/v1/ai/copilot/", "/api/v1/ai/copilot/chat", "/api/v1/ai/copilot/agent", "/api/v1/ai/copilot/agent/input"]);
 
 function newIdempotencyKey(prefix) { return `${prefix}-${crypto.randomUUID()}`; }
@@ -21,6 +22,14 @@ async function api(path, options = {}) {
 
 export async function getCopilotProviderStatus() {
   return api("/api/v1/ai/copilot/settings", { method: "GET" });
+}
+
+export function requestCopilotMemory({ organizationId, branchId }, { id, method = "GET", value } = {}) {
+  return api(id ? `${COPILOT_MEMORY_PATH}/${encodeURIComponent(id)}` : COPILOT_MEMORY_PATH, {
+    method,
+    headers: { "X-Organization-Id": organizationId, "X-Branch-Id": branchId },
+    ...(method === "PATCH" ? { body: JSON.stringify({ value }) } : {}),
+  });
 }
 
 export async function testCopilotProvider() {

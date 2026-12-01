@@ -1,4 +1,4 @@
-const CACHE_NAME = "muraderp-ai-shell-expense-register";
+const CACHE_NAME = "muraderp-ai-shell-copilot-memory";
 const APP_SHELL = [
   "/expenses.js",
   "/rickshaw-trips.js",
@@ -41,9 +41,9 @@ const APP_SHELL = [
   "/supabase-config.js",
   "/request.js",
   "/ai-experience.js",
-  "/copilot-api.js?v=20261101_preview51",
+  "/copilot-api.js?v=20261201_memory",
   "/copilot-key.js",
-  "/copilot-ui.js?v=20261101_preview51",
+  "/copilot-ui.js?v=20261201_memory",
   "/estimate-conversion.js",
   "/estimate-pdf.js",
   "/estimate-api.js",

@@ -67,5 +67,17 @@ export class SupabaseV2Store {
         if (result.error)
             throw new ApiError(503, 'V2_MEMORY_UNAVAILABLE', 'یادداشت کی تبدیلی محفوظ نہیں ہوئی۔');
     }
+    async editMemory(scope, id, value) {
+        const scoped = this.database().from('copilot_memories');
+        const query = value === undefined ? scoped.delete() : scoped.update({
+            value, evidence: value, source: 'user_ui', verified_by: scope.userId, updated_at: new Date().toISOString(),
+        });
+        const { data, error } = await query.eq('organization_id', scope.organizationId)
+            .eq('branch_id', scope.branchId).eq('id', id).select('id').maybeSingle();
+        if (error)
+            throw new ApiError(503, 'V2_MEMORY_UNAVAILABLE', 'یادداشت کی تبدیلی محفوظ نہیں ہوئی۔');
+        if (!data)
+            throw new ApiError(404, 'V2_MEMORY_NOT_FOUND', 'یہ یادداشت دستیاب نہیں۔');
+    }
 }
 //# sourceMappingURL=store.js.map
