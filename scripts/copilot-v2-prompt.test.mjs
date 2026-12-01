@@ -7,7 +7,7 @@ process.env.NODE_ENV = 'test';
 const { AutonomousV2Agent } = await import('../production-runtime/backend/runtime/ai-copilot/v2/agent.js');
 const { V2ToolConnector } = await import('../production-runtime/backend/runtime/ai-copilot/v2/tools.js');
 
-function harness(outputs, memories = async () => []) {
+function harness(outputs, memories = async () => [], execute = async () => []) {
   const prompts = [];
   const conversation = { id: 'prompt-test', messages: [], state: {} };
   const provider = { async toolTurn(instructions) {
@@ -15,7 +15,7 @@ function harness(outputs, memories = async () => []) {
     assert.ok(outputs.length, 'Unexpected model call');
     return { output: outputs.shift() };
   } };
-  const tools = { async authorize() {}, definitions: () => [], async execute() { return []; } };
+  const tools = { async authorize() {}, definitions: () => [], execute };
   const store = { async open() { return conversation; }, async claim() { return 'lease'; },
     memories, async save() {} };
   return { agent: new AutonomousV2Agent(provider, tools, store), prompts };
@@ -112,4 +112,17 @@ test('tool continuation and final synthesis retain MUSE and accounting safeguard
     assert.ok(prompt.includes('Preserve ERP permissions, branch scope, idempotency, concurrency checks and accounting invariants.'));
     assert.ok(prompt.includes("owner's current approval"));
   }
+});
+
+test('an exact invoice named in the request retains the status from a broader search', async () => {
+  const { agent } = harness([
+    [{ type: 'function_call', name: 'query_erp_records', arguments: '{}', call_id: 'invoices' }],
+    message('INV-TEST-01 was already in the ERP.'),
+  ], undefined, async () => ({ data: [
+    { kind: 'invoices', number: 'INV-TEST-01', status: 'PAID' },
+    { kind: 'invoices', number: 'INV-TEST-02', status: 'POSTED' },
+  ] }));
+  const result = await agent.run({ message: 'Who created inv-test-01?' }, scope);
+  assert.match(result.answer, /ERP: INV-TEST-01 · PAID/);
+  assert.doesNotMatch(result.answer, /INV-TEST-02|POSTED/);
 });

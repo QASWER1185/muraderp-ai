@@ -154,6 +154,13 @@ export class AutonomousV2Agent {
                             if (invoice?.invoice_number && invoice.status)
                                 invoiceStatuses.set(invoice.invoice_number, invoice.status);
                         }
+                        if (call.name === 'query_erp_records' || (call.name === 'manage_invoice' && raw.action === 'list')) {
+                            for (const row of result?.data ?? []) {
+                                const number = row.invoice_number ?? (row.kind === 'invoices' ? row.number : undefined);
+                                if (number && row.status && userMessage.toLowerCase().includes(number.toLowerCase()))
+                                    invoiceStatuses.set(number, row.status);
+                            }
+                        }
                         seen.set(key, result);
                     }
                     catch (error) {
@@ -205,7 +212,7 @@ export class AutonomousV2Agent {
         const documentAction = (newPreview || verifiedReceipts.some(receipt => receipt.result.saved)) && toolNames.some(name => ['manage_estimate', 'manage_invoice', 'convert_estimate_to_invoice', 'manage_credit_memo', 'manage_vendor_bill'].includes(name));
         const responseMode = verifiedReceipts.length || newPreview ? 'action' : toolNames.length ? 'read' : 'conversation';
         for (const [number, invoiceStatus] of invoiceStatuses) {
-            if (!answer.includes(invoiceStatus) || !answer.includes(number))
+            if (!answer.split(/\W+/).includes(invoiceStatus) || !answer.includes(number))
                 answer += '\n\nERP: ' + number + ' · ' + invoiceStatus;
         }
         c.messages.push({ role: 'assistant', content: answer });
