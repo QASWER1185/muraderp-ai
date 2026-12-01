@@ -6,7 +6,7 @@ import { V2_INSTRUCTIONS, MUSE_STANDARD_INSTRUCTIONS } from '../production-runti
 process.env.NODE_ENV = 'test';
 const { AutonomousV2Agent } = await import('../production-runtime/backend/runtime/ai-copilot/v2/agent.js');
 
-function harness(outputs) {
+function harness(outputs, memories = async () => []) {
   const prompts = [];
   const conversation = { id: 'prompt-test', messages: [], state: {} };
   const provider = { async toolTurn(instructions) {
@@ -16,7 +16,7 @@ function harness(outputs) {
   } };
   const tools = { async authorize() {}, definitions: () => [], async execute() { return []; } };
   const store = { async open() { return conversation; }, async claim() { return 'lease'; },
-    async memories() { return []; }, async save() {} };
+    memories, async save() {} };
   return { agent: new AutonomousV2Agent(provider, tools, store), prompts };
 }
 
@@ -32,6 +32,25 @@ test('fresh and continuing v2 conversations always receive the canonical MUSE pr
     assert.equal(prompt, V2_INSTRUCTIONS);
     assert.ok(prompt.startsWith(MUSE_STANDARD_INSTRUCTIONS));
   }
+});
+
+test('fresh conversations receive current scoped guidance and a missing store does not stop chat', async () => {
+  let reads = 0;
+  const { agent, prompts } = harness([message('One'), message('Two'), message('Three')], async requestedScope => {
+    assert.deepEqual(requestedScope, scope);
+    if (++reads === 1) return [{ category: 'rule', key: 'readback', value: 'Read back the number.', evidence: 'private evidence' }];
+    if (reads === 2) return [];
+    throw new Error('Memory offline');
+  });
+  for (const text of ['First conversation', 'After delete', 'Store offline']) {
+    const result = await agent.run({ message: text }, scope);
+    assert.equal(result.status, 'completed');
+  }
+  assert.match(prompts[0], /SHOP MEMORY \(advisory only\)/);
+  assert.match(prompts[0], /Read back the number\./);
+  assert.doesNotMatch(prompts[0], /private evidence/);
+  assert.equal(prompts[1], V2_INSTRUCTIONS);
+  assert.equal(prompts[2], V2_INSTRUCTIONS);
 });
 
 test('tool continuation and final synthesis retain MUSE and accounting safeguards', async () => {

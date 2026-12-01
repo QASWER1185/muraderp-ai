@@ -10,6 +10,18 @@ import { copilotMultipart } from '../ai-copilot/agent/multipart-input.js';
 import { createV2Agent } from '../ai-copilot/v2/factory.js';
 import { requireAuthoritativeTransactionIdentity } from './authoritative-transaction-context.js';
 import { v2ErrorMessage } from '../ai-copilot/v2/errors.js';
+import { SupabaseV2Store } from '../ai-copilot/v2/store.js';
+import { TenantAccessService } from '../auth/tenant-access.service.js';
+import { createServiceRoleAuthorizationGateway } from '../auth/supabase-authorization.gateway.js';
+function requestScope(req) {
+    if (!req.browserPrincipal) {
+        const identity = requireAuthoritativeTransactionIdentity(req);
+        return { userId: identity.actorUserId, organizationId: identity.organizationId, branchId: identity.branchId };
+    }
+    return { userId: req.browserPrincipal.userId,
+        organizationId: z.string().uuid().parse(req.header('X-Organization-Id')),
+        branchId: z.string().uuid().parse(req.header('X-Branch-Id')) };
+}
 const requestSchema = z.strictObject({ message: z.string().trim().max(20_000).default(''), conversationId: z.string().uuid().optional(),
     conversationToken: z.string().max(9000).optional(), source: z.enum(['text', 'image', 'camera', 'voice']).default('text'), task: z.string().max(50).optional(),
     selection: z.strictObject({ kind: z.enum(['product', 'customer', 'vendor']), id: z.number().int().positive() }).optional(),
@@ -17,14 +29,38 @@ const requestSchema = z.strictObject({ message: z.string().trim().max(20_000).de
     attachments: z.array(z.strictObject({ media: mediaSchema, fileName: z.string().max(255).optional() })).max(11).optional() });
 export function createCopilotV2Router(options = {}) {
     const router = Router();
+    const authenticate = options.authenticate ?? createCopilotAuth(options.internalApiToken, options.servicePrincipalId);
+    const memoryStore = options.memoryStore ?? new SupabaseV2Store();
+    const memoryAccess = () => options.memoryAccess ?? new TenantAccessService(createServiceRoleAuthorizationGateway());
+    router.get('/v2/memories', authenticate, async (req, res) => {
+        const scope = requestScope(req);
+        await memoryAccess().assertBranchAccess(scope, scope.branchId);
+        const entries = await memoryStore.memories(scope);
+        const data = entries.map(({ id, category, key, value, source, created_at, updated_at }) =>
+            ({ id, category, key, value, source, created_at, updated_at }));
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ data });
+    });
+    const changeMemory = async (req, res) => {
+        assertBrowserSameOrigin(req);
+        const scope = requestScope(req);
+        const access = memoryAccess();
+        await access.assertBranchAccess(scope, scope.branchId);
+        await access.assertPermission(scope, 'organization.manage');
+        const id = z.string().uuid().parse(req.params.id);
+        const value = req.method === 'PATCH' ? z.strictObject({ value: z.string().trim().min(1).max(2000) }).parse(req.body).value : undefined;
+        await memoryStore.editMemory(scope, id, value);
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(204).end();
+    };
+    router.patch('/v2/memories/:id', authenticate, changeMemory);
+    router.delete('/v2/memories/:id', authenticate, changeMemory);
     router.post(options.legacyAliases === false ? ['/v2/chat'] : ['/v2/chat', '/chat', '/agent', '/agent/input', '/'], (_req, res, next) => {
         res.setHeader('X-Copilot-Pipeline', 'v2');
         next();
-    }, options.authenticate ?? createCopilotAuth(options.internalApiToken, options.servicePrincipalId), ...copilotMultipart, async (req, res) => {
+    }, authenticate, ...copilotMultipart, async (req, res) => {
         assertBrowserSameOrigin(req);
-        const serviceIdentity = req.browserPrincipal ? undefined : requireAuthoritativeTransactionIdentity(req);
-        const scope = { userId: req.browserPrincipal?.userId ?? serviceIdentity.actorUserId,
-            organizationId: z.string().uuid().parse(req.header('X-Organization-Id')), branchId: z.string().uuid().parse(req.header('X-Branch-Id')) };
+        const scope = requestScope(req);
         const p = requestSchema.parse(req.body);
         const media = [...(p.media ? [p.media] : []), ...(p.attachments ?? []).map(a => a.media)].map(decodeMedia);
         if (!p.message && !media.length)

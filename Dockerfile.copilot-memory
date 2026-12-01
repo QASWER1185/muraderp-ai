@@ -1,0 +1,5 @@
+# Extend the serving backend so its production-only ERP routes stay available.
+FROM asia-south1-docker.pkg.dev/muraderp-ai/cloud-run-source-deploy/muraderp-api@sha256:b9dab761cabda15ecd49f0d58a091f4dc860944e9a997c194e9fe925633a9597
+COPY production-runtime/backend/runtime/ai-copilot/v2/agent.js production-runtime/backend/runtime/ai-copilot/v2/instructions.js production-runtime/backend/runtime/ai-copilot/v2/store.js production-runtime/backend/runtime/ai-copilot/v2/tools.js /app/backend/dist/ai-copilot/v2/
+COPY production-runtime/backend/runtime/routes/copilot-v2.routes.js /app/backend/dist/routes/
+RUN cd /app/backend && NODE_ENV=test node --input-type=module -e "await import('./dist/app.js')"

@@ -58,7 +58,7 @@
 
   <dialog id="copilot" class="copilot-dialog">
     <section class="copilot-panel" aria-label="AI Copilot">
-      <header class="copilot-header"><div class="copilot-mark" aria-hidden="true"></div><div><p class="eyebrow">MuradERP AI</p><h2>Copilot</h2></div><div class="copilot-header-actions"><button id="copilot-new-chat" class="button secondary compact" type="button" aria-label="New Chat" dir="rtl">نئی چیٹ</button><button id="copilot-settings" class="button secondary compact" type="button">API key settings</button><button id="copilot-close" class="icon-button" type="button" aria-label="Close Copilot"></button></div></header>
+      <header class="copilot-header"><div class="copilot-mark" aria-hidden="true"></div><div><p class="eyebrow">MuradERP AI</p><h2>Copilot</h2></div><div class="copilot-header-actions"><button id="copilot-new-chat" class="button secondary compact" type="button" aria-label="New Chat" dir="rtl">نئی چیٹ</button><button id="copilot-memory" class="button secondary compact" type="button" aria-label="Copilot ki Yaaddasht" dir="rtl">یادداشت</button><button id="copilot-settings" class="button secondary compact" type="button">API key settings</button><button id="copilot-close" class="icon-button" type="button" aria-label="Close Copilot"></button></div></header>
       <div id="copilot-thread" class="copilot-thread" aria-live="polite"></div>
       <div id="copilot-attachment" class="attachment-preview" hidden></div>
       <p id="copilot-status" class="copilot-status" role="status" hidden></p>
@@ -71,6 +71,13 @@
         <input id="copilot-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden />
       </div>
       <p class="copilot-boundary">Read answers use live ERP data. Actions require your review and explicit confirmation before the authoritative ERP service executes them.</p>
+    </section>
+  </dialog>
+  <dialog id="copilot-memory-dialog" class="modal-dialog" aria-labelledby="copilot-memory-title">
+    <section class="modal-card">
+      <div class="surface-heading"><h2 id="copilot-memory-title">Copilot ki Yaaddasht</h2><form method="dialog"><button class="button secondary compact" type="submit">Close</button></form></div>
+      <p id="copilot-memory-status" role="status"></p>
+      <div id="copilot-memory-list"></div>
     </section>
   </dialog>
   <dialog id="copilot-key-dialog" class="modal-dialog">

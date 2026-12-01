@@ -5,7 +5,7 @@ import { mountSettings } from './settings.js';
 import { mountRegisterTools } from './register-tools.js';
 import { mountRecordDeletion } from './record-deletion.js';
 import { signIn, getSession, signOut } from "./auth.js";
-import { mountCopilot } from "./copilot-ui.js?v=20261031_estimate49";
+import { mountCopilot } from "./copilot-ui.js?v=20261201_memory";
 import { mountEstimateWorkspace } from "./estimate-register.js";
 import { mountCustomers } from "./customers.js";
 import { mountVendors } from "./vendors.js";

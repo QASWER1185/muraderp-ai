@@ -1,11 +1,10 @@
 import { copilotHistoryKey, loadCopilotHistory, saveCopilotHistory } from './copilot-history.js';
-import { createCopilotDraft, createCopilotReview, askCopilot, askCopilotMedia, prepareConversationDraft, prepareConversationPayment, quoteCopilotEstimateLine, createCopilotRateListDraft, extractInvoiceDocument, confirmCopilotDraft, getCopilotProviderStatus, testCopilotProvider } from "./copilot-api.js?v=20261031_estimate49";
+import { createCopilotDraft, createCopilotReview, askCopilot, askCopilotMedia, prepareConversationDraft, prepareConversationPayment, quoteCopilotEstimateLine, createCopilotRateListDraft, extractInvoiceDocument, confirmCopilotDraft, getCopilotProviderStatus, testCopilotProvider, requestCopilotMemory, saveDemandEstimateDraft } from "./copilot-api.js?v=20261201_memory";
 import { clearCopilotApiKey, getCopilotApiKey, saveCopilotApiKey } from "./copilot-key.js";
 import { queueJsonRequest } from "./offline-sync.js";
 import { getWorkspaceContext } from "./workspace-context.js";
 import { icon } from "./icons.js";
 import { copilotRecoveryMessage } from "./copilot-recovery.js";
-import {saveDemandEstimateDraft} from './copilot-api.js?v=20261031_estimate49';
 
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const MAX_BATCH_BYTES = 18 * 1024 * 1024;
@@ -260,7 +259,70 @@ export function reviewCardMarkup(review) {
     <div class="review-actions"><button class="button secondary" type="button" data-review-cancel>Cancel</button><button class="button primary" type="button" data-prepare-draft${needsAttention ? " disabled" : ""}>Prepare draft</button></div></article>`;
 }
 
+function mountCopilotMemory() {
+  const trigger = document.querySelector("#copilot-memory");
+  if (!trigger) return;
+  const dialog = document.querySelector("#copilot-memory-dialog");
+  const list = document.querySelector("#copilot-memory-list");
+  const status = document.querySelector("#copilot-memory-status");
+  let view = 0;
+  dialog.addEventListener("close", () => { view++; });
+  trigger.addEventListener("click", async () => {
+    const scope = getWorkspaceContext();
+    const requestView = ++view;
+    const current = () => requestView === view && dialog.open;
+    list.replaceChildren();
+    status.textContent = "Loading memories…";
+    dialog.showModal();
+    try {
+      const { data } = await requestCopilotMemory(scope);
+      if (!current()) return;
+      status.textContent = data.length ? "" : "No saved memories for this branch.";
+      for (const entry of data) {
+        const form = document.createElement("form");
+        form.className = "review-card";
+        form.innerHTML = `<h3 dir="auto">${escapeHtml(entry.key)}</h3>
+          <p class="muted">${escapeHtml(entry.category)} · ${escapeHtml(entry.source ?? "")}</p>
+          <label>Guidance<textarea name="value" rows="3" maxlength="2000" required dir="auto"></textarea></label>
+          <div class="dialog-actions">
+            <button type="button" class="button secondary" data-delete>Delete</button>
+            <button type="submit" class="button primary">Save changes</button>
+          </div>`;
+        const field = form.querySelector("textarea");
+        const buttons = [...form.querySelectorAll("button")];
+        field.value = entry.value;
+        const change = async method => {
+          if (!current()) return;
+          buttons.forEach(button => { button.disabled = true; });
+          status.textContent = "";
+          try {
+            await requestCopilotMemory(scope, { id: entry.id, method, value: field.value });
+            if (!current()) return;
+            if (method === "DELETE") form.remove();
+            status.textContent = method === "DELETE" ? "Memory deleted." : "Memory updated.";
+          } catch (error) {
+            if (current()) status.textContent = error.message;
+          } finally {
+            buttons.forEach(button => { button.disabled = false; });
+          }
+        };
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          void change("PATCH");
+        });
+        form.querySelector("[data-delete]").addEventListener("click", () => {
+          if (window.confirm("Delete this Copilot memory?")) void change("DELETE");
+        });
+        list.append(form);
+      }
+    } catch (error) {
+      if (current()) status.textContent = error.message;
+    }
+  });
+}
+
 export function mountCopilot({ getAuthenticatedUserId, openNativeAction }) {
+  mountCopilotMemory();
   const dialog = document.querySelector("#copilot");
   const keyDialog = document.querySelector("#copilot-key-dialog");
   const keyForm = document.querySelector("#copilot-key-form");
